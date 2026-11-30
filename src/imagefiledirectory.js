@@ -475,9 +475,10 @@ export class ImageFileDirectoryParser {
    * Helper function to retrieve a DataSlice from the source.
    * @param {number} offset Byte offset of the slice
    * @param {number} [length] Length of the slice
+   * @param {AbortSignal} [signal] cancellation signal for the read
    * @returns {Promise<DataSlice>}
    */
-  async getSlice(offset, length) {
+  async getSlice(offset, length, signal) {
     const fallbackLength = this.bigTiff ? 4048 : 1024;
     return new DataSlice(
       (
@@ -486,7 +487,7 @@ export class ImageFileDirectoryParser {
             offset,
             length: typeof length !== 'undefined' ? length : fallbackLength,
           },
-        ])
+        ], signal)
       )[0],
       offset,
       this.littleEndian,
@@ -500,13 +501,14 @@ export class ImageFileDirectoryParser {
    * this function must be called with caution (e.g only using the IFD offsets from
    * the headers or other IFDs).
    * @param {number} offset the offset to parse the IFD at
+   * @param {AbortSignal} [signal] cancellation signal for reads during parsing
    * @returns {Promise<ImageFileDirectory>} the parsed IFD
    */
-  async parseFileDirectoryAt(offset) {
+  async parseFileDirectoryAt(offset, signal) {
     const entrySize = this.bigTiff ? 20 : 12;
     const offsetSize = this.bigTiff ? 8 : 2;
 
-    let dataSlice = await this.getSlice(offset);
+    let dataSlice = await this.getSlice(offset, undefined, signal);
     const numDirEntries = this.bigTiff
       ? dataSlice.readUint64(offset)
       : dataSlice.readUint16(offset);
@@ -515,7 +517,7 @@ export class ImageFileDirectoryParser {
     // whole IFD fits: num of entries + n x tag length + offset to next IFD
     const byteSize = numDirEntries * (entrySize + (this.bigTiff ? 16 : 6));
     if (!dataSlice.covers(offset, byteSize)) {
-      dataSlice = await this.getSlice(offset, byteSize);
+      dataSlice = await this.getSlice(offset, byteSize, signal);
     }
 
     const actualizedFields = new Map();
@@ -575,7 +577,7 @@ export class ImageFileDirectoryParser {
           // eager evaluation: fetch the data right now
           // TODO: instead of fetching the slice right here, collect all slices and fetch them together
           // to allow conjoined requests
-          const fieldDataSlice = await this.getSlice(actualOffset, length);
+          const fieldDataSlice = await this.getSlice(actualOffset, length, signal);
           fieldValues = getValues(
             getArrayForSamples(fieldType, typeCount),
             getDataSliceReader(fieldDataSlice, fieldType),

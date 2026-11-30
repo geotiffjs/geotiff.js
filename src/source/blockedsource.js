@@ -128,10 +128,14 @@ export class BlockedSource extends BaseSource {
     // Perform retries if a block was interrupted by a previous signal
     const abortedBlockRequests = [];
     const abortedBlockIds = allBlockIds
-      .filter((id) => this.abortedBlockIds.has(id) || !this.blockCache.has(id));
-    abortedBlockIds.forEach((id) => this.blockIdsToFetch.add(id));
-    // start the retry of some blocks if required
-    if (abortedBlockIds.length > 0 && signal && !signal.aborted) {
+      .filter((id) => this.abortedBlockIds.has(id) || (signal && !this.blockCache.has(id)));
+    // A reader with no signal can still be affected by another reader's cancellation.
+    if (abortedBlockIds.length > 0 && !(signal && signal.aborted)) {
+      for (const blockId of abortedBlockIds) {
+        if (!this.blockRequests.has(blockId)) {
+          this.blockIdsToFetch.add(blockId);
+        }
+      }
       this.fetchBlocks();
       for (const blockId of abortedBlockIds) {
         const block = this.blockRequests.get(blockId);
@@ -192,10 +196,7 @@ export class BlockedSource extends BaseSource {
               this.blockCache.set(blockId, block);
               this.abortedBlockIds.delete(blockId);
             } catch (err) {
-              if (err instanceof AbortError && err.name === 'AbortError') {
-                // store the signal here, we need it to determine later if an
-                // error was caused by this signal
-                err.signal = signal;
+              if ((signal && signal.aborted) || err instanceof AbortError) {
                 this.blockCache.delete(blockId);
                 this.abortedBlockIds.add(blockId);
               } else {

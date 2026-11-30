@@ -18,6 +18,7 @@ import * as globals from './globals.js';
 import * as rgb from './rgb.js';
 import { getDecoder, addDecoder } from './compression/index.js';
 import { setLogger } from './logging.js';
+import { AbortError } from './utils.js';
 /** @import { BaseSource } from './source/basesource.js' */
 
 export { globals };
@@ -256,19 +257,55 @@ class GeoTIFFImageIndexError extends Error {
   }
 }
 
+/**
+ * Wait for an IFD read without cancelling a request shared by other callers.
+ * @template T
+ * @param {Promise<T>} request
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<T>}
+ */
+function waitForImageDirectory(request, signal) {
+  if (!signal) {
+    return request;
+  }
+
+  return new Promise((resolve, reject) => {
+    const abort = () => {
+      signal.removeEventListener('abort', abort);
+      reject(new AbortError('Request was aborted'));
+    };
+    signal.addEventListener('abort', abort, { once: true });
+    if (signal.aborted) {
+      abort();
+    }
+    request.then(
+      (result) => {
+        signal.removeEventListener('abort', abort);
+        resolve(result);
+      },
+      (error) => {
+        signal.removeEventListener('abort', abort);
+        reject(error);
+      },
+    );
+  });
+}
+
 class GeoTIFFBase {
   /**
    * @param {number} [_index=0] the index of the image to return.
+   * @param {AbortSignal} [_signal] cancellation signal for reads of image directories.
    * @returns {Promise<GeoTIFFImage>} the image at the given index
    */
-  async getImage(_index = 0) {
+  async getImage(_index = 0, _signal) {
     throw new Error('Not implemented');
   }
 
   /**
+   * @param {AbortSignal} [_signal] cancellation signal for reads of image directories.
    * @returns {Promise<number>} the number of internal subfile images
    */
-  async getImageCount() {
+  async getImageCount(_signal) {
     throw new Error('Not implemented');
   }
 
@@ -439,57 +476,54 @@ class GeoTIFF extends GeoTIFFBase {
 
   /**
    * @param {number} index
+   * @param {AbortSignal} [signal]
    * @return {Promise<import('./imagefiledirectory.js').ImageFileDirectory>}
    */
-  async requestIFD(index) {
-    // see if we already have that IFD index requested.
-    if (this.ifdRequests[index]) {
-      // attach to an already requested IFD
-      return this.ifdRequests[index];
-    } else if (index === 0) {
-      // special case for index 0
-      this.ifdRequests[index] = this.parser.parseFileDirectoryAt(this.firstIFDOffset);
-      return this.ifdRequests[index];
-    } else if (!this.ifdRequests[index - 1]) {
-      // if the previous IFD was not yet loaded, load that one first
-      // this is the recursive call.
-      try {
-        this.ifdRequests[index - 1] = this.requestIFD(index - 1);
-      } catch (e) {
-        // if the previous one already was an index error, rethrow
-        // with the current index
-        if (e instanceof GeoTIFFImageIndexError) {
-          throw new GeoTIFFImageIndexError(index);
-        }
-        // rethrow anything else
-        throw e;
-      }
+  async requestIFD(index, signal) {
+    if (signal && signal.aborted) {
+      throw new AbortError('Request was aborted');
     }
-    // if the previous IFD was loaded, we can finally fetch the one we are interested in.
-    // we need to wrap this in an IIFE, otherwise this.ifdRequests[index] would be delayed
-    this.ifdRequests[index] = (async () => {
-      const previousPromise = this.ifdRequests[index - 1];
-      if (!previousPromise) {
-        throw new Error('Previous IFD request missing');
+
+    const existing = this.ifdRequests[index];
+    if (existing) {
+      return waitForImageDirectory(existing, signal);
+    }
+
+    const parse = async () => {
+      if (index === 0) {
+        return this.parser.parseFileDirectoryAt(this.firstIFDOffset, signal);
       }
-      const previousIfd = await previousPromise;
-      if (previousIfd.nextIFDByteOffset === 0) {
+      const previous = await this.requestIFD(index - 1, signal);
+      if (previous.nextIFDByteOffset === 0) {
         throw new GeoTIFFImageIndexError(index);
       }
-      return this.parser.parseFileDirectoryAt(previousIfd.nextIFDByteOffset);
-    })();
-    return this.ifdRequests[index];
+      return this.parser.parseFileDirectoryAt(previous.nextIFDByteOffset, signal);
+    };
+    const request = parse();
+
+    if (signal) {
+      // Don't publish a caller's abortable promise to unrelated readers. Cache only its result.
+      const ifd = await waitForImageDirectory(request, signal);
+      if (!this.ifdRequests[index]) {
+        this.ifdRequests[index] = Promise.resolve(ifd);
+      }
+      return ifd;
+    }
+
+    this.ifdRequests[index] = request;
+    return request;
   }
 
   /**
    * Get the n-th internal subfile of an image. By default, the first is returned.
    *
    * @param {number} [index=0] the index of the image to return.
+   * @param {AbortSignal} [signal] cancellation signal for reads of image directories.
    * @returns {Promise<GeoTIFFImage>} the image at the given index
    */
-  async getImage(index = 0) {
+  async getImage(index = 0, signal) {
     return new GeoTIFFImage(
-      await this.requestIFD(index),
+      await this.requestIFD(index, signal),
       this.littleEndian, this.cache, this.source,
     );
   }
@@ -497,15 +531,16 @@ class GeoTIFF extends GeoTIFFBase {
   /**
    * Returns the count of the internal subfiles.
    *
+   * @param {AbortSignal} [signal] cancellation signal for reads of image directories.
    * @returns {Promise<number>} the number of internal subfile images
    */
-  async getImageCount() {
+  async getImageCount(signal) {
     let index = 0;
     // loop until we run out of IFDs
     let hasNext = true;
     while (hasNext) {
       try {
-        await this.requestIFD(index);
+        await this.requestIFD(index, signal);
         ++index;
       } catch (e) {
         if (e instanceof GeoTIFFImageIndexError) {
@@ -632,9 +667,9 @@ class MultiGeoTIFF extends GeoTIFFBase {
     this.imageCount = null;
   }
 
-  async parseFileDirectoriesPerFile() {
-    const requests = [this.mainFile.parser.parseFileDirectoryAt(this.mainFile.firstIFDOffset)]
-      .concat(this.overviewFiles.map((file) => file.parser.parseFileDirectoryAt(file.firstIFDOffset)));
+  /** @param {AbortSignal} [signal] */
+  async parseFileDirectoriesPerFile(signal) {
+    const requests = this.imageFiles.map((file) => file.requestIFD(0, signal));
 
     this.fileDirectoriesPerFile = await Promise.all(requests);
     return this.fileDirectoriesPerFile;
@@ -644,15 +679,16 @@ class MultiGeoTIFF extends GeoTIFFBase {
    * Get the n-th internal subfile of an image. By default, the first is returned.
    *
    * @param {number} [index=0] the index of the image to return.
+   * @param {AbortSignal} [signal] cancellation signal for reads of image directories.
    * @returns {Promise<GeoTIFFImage>} the image at the given index
    */
-  async getImage(index = 0) {
+  async getImage(index = 0, signal) {
     // Initialize this.imageCounts if not yet done
-    await this.getImageCount();
+    await this.getImageCount(signal);
     if (!this.imageCounts) {
       throw new Error('Image counts not available');
     }
-    await this.parseFileDirectoriesPerFile();
+    await this.parseFileDirectoriesPerFile(signal);
     let visited = 0;
     let relativeIndex = 0;
     for (let i = 0; i < this.imageFiles.length; i++) {
@@ -660,7 +696,7 @@ class MultiGeoTIFF extends GeoTIFFBase {
       for (let ii = 0; ii < this.imageCounts[i]; ii++) {
         if (index === visited) {
           return new GeoTIFFImage(
-            await imageFile.requestIFD(relativeIndex),
+            await imageFile.requestIFD(relativeIndex, signal),
             imageFile.littleEndian, imageFile.cache, imageFile.source,
           );
         }
@@ -676,14 +712,17 @@ class MultiGeoTIFF extends GeoTIFFBase {
   /**
    * Returns the count of the internal subfiles.
    *
+   * @param {AbortSignal} [signal] cancellation signal for reads of image directories.
    * @returns {Promise<number>} the number of internal subfile images
    */
-  async getImageCount() {
+  async getImageCount(signal) {
+    if (signal && signal.aborted) {
+      throw new AbortError('Request was aborted');
+    }
     if (this.imageCount !== null) {
       return this.imageCount;
     }
-    const requests = [this.mainFile.getImageCount()]
-      .concat(this.overviewFiles.map((file) => file.getImageCount()));
+    const requests = this.imageFiles.map((file) => file.getImageCount(signal));
     this.imageCounts = await Promise.all(requests);
     this.imageCount = this.imageCounts.reduce((count, ifds) => count + ifds, 0);
     return this.imageCount;
