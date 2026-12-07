@@ -10,8 +10,11 @@ import { fileURLToPath } from 'url';
 
 import DataSlice from '../dist-module/dataslice.js';
 import DataView64 from '../dist-module/dataview64.js';
-import { fromArrayBuffer, fromUrls, GeoTIFF, Pool, writeArrayBuffer } from '../dist-module/geotiff.js';
+import {
+  fromArrayBuffer, fromCustomClient, fromUrl, fromUrls, GeoTIFF, getDecoder, Pool, writeArrayBuffer,
+} from '../dist-module/geotiff.js';
 import { BlockedSource } from '../dist-module/source/blockedsource.js';
+import { FetchClient } from '../dist-module/source/client/fetch.js';
 import { makeFileSource } from '../dist-module/source/file.js';
 import { makeFetchSource, makeHttpSource } from '../dist-module/source/remote.js';
 import { chunk, range, toArray, toArrayRecursively } from '../dist-module/utils.js';
@@ -799,6 +802,83 @@ describe('Abort signal', () => {
     } catch (e) {
       expect(e.name).to.equal('AbortError');
     }
+  });
+});
+
+describe('Tile cache', () => {
+  const url = 'http://localhost:3000/data/tiled.tiff';
+
+  // Reads the same window twice through getImage() and counts decoded tiles per read.
+  async function decodesPerRead(tiff, index = 0) {
+    let decodes = 0;
+    const countingPool = {
+      bindParameters(compression, parameters) {
+        return {
+          async decode(buffer) {
+            ++decodes;
+            const decoder = await getDecoder(compression, parameters);
+            return decoder.decode(buffer);
+          },
+        };
+      },
+    };
+    const counts = [];
+    for (let i = 0; i < 2; ++i) {
+      decodes = 0;
+      const image = await tiff.getImage(index);
+      await image.readRasters({ window: [0, 0, 64, 64], pool: countingPool });
+      counts.push(decodes);
+    }
+    return counts;
+  }
+
+  it('Decodes tiles again on every read without cache', async () => {
+    const tiff = await fromUrl(url);
+    expect(tiff.cache).to.be.false;
+    const [first, second] = await decodesPerRead(tiff);
+    expect(first).to.be.greaterThan(0);
+    expect(second).to.equal(first);
+  });
+
+  it('Reuses decoded tiles with fromUrl', async () => {
+    const tiff = await fromUrl(url, { cache: true });
+    expect(tiff.cache).to.be.true;
+    const [first, second] = await decodesPerRead(tiff);
+    expect(first).to.be.greaterThan(0);
+    expect(second).to.equal(0);
+  });
+
+  it('Reuses decoded tiles with fromCustomClient', async () => {
+    const tiff = await fromCustomClient(new FetchClient(url), { cache: true });
+    expect(tiff.cache).to.be.true;
+    const [first, second] = await decodesPerRead(tiff);
+    expect(first).to.be.greaterThan(0);
+    expect(second).to.equal(0);
+  });
+
+  it('Reuses decoded tiles in external overviews with fromUrls', async () => {
+    const tiff = await fromUrls(
+      'http://localhost:3000/data/overviews_external.tiff',
+      ['http://localhost:3000/data/overviews_external.tiff.ovr'],
+      { cache: true },
+    );
+    expect(tiff.mainFile.cache).to.be.true;
+    expect(tiff.overviewFiles.every((file) => file.cache)).to.be.true;
+    const [first, second] = await decodesPerRead(tiff, 1);
+    expect(first).to.be.greaterThan(0);
+    expect(second).to.equal(0);
+  });
+
+  it('Returns the same image for an index with cache', async () => {
+    const tiff = await GeoTIFF.fromSource(createSource('tiled.tiff'), { cache: true });
+    const [a, b] = await Promise.all([tiff.getImage(0), tiff.getImage(0)]);
+    expect(a).to.equal(b);
+    expect(await tiff.getImage(0)).to.equal(a);
+  });
+
+  it('Returns a new image on every call without cache', async () => {
+    const tiff = await GeoTIFF.fromSource(createSource('tiled.tiff'));
+    expect(await tiff.getImage(0)).to.not.equal(await tiff.getImage(0));
   });
 });
 
