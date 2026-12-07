@@ -2010,4 +2010,12 @@ describe('BlockedSource Test', () => {
     }
     expect(error.message).to.equal('Request failed: Error fetching data: HTTP 404');
   });
+
+  it('Reads small responses with the node http client', async () => {
+    const source = makeHttpSource('http://localhost:3000/data/tiled.tiff');
+    const [data] = await source.fetch([{ offset: 0, length: 16 }]);
+    const [expected] = await createSource('tiled.tiff').fetch([{ offset: 0, length: 16 }]);
+    expect(data.byteLength).to.equal(16);
+    expect(Array.from(new Uint8Array(data))).to.deep.equal(Array.from(new Uint8Array(expected)));
+  });
 });
