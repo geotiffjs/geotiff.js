@@ -415,6 +415,8 @@ class GeoTIFF extends GeoTIFFBase {
     this.cache = options.cache || false;
     /** @type {Array<Promise<import('./imagefiledirectory.js').ImageFileDirectory> | undefined>} */
     this.ifdRequests = [];
+    /** @type {Array<Promise<GeoTIFFImage> | undefined>} */
+    this.imageRequests = [];
     /** @type {Record<string, unknown>|null} */
     this.ghostValues = null;
   }
@@ -488,10 +490,20 @@ class GeoTIFF extends GeoTIFFBase {
    * @returns {Promise<GeoTIFFImage>} the image at the given index
    */
   async getImage(index = 0) {
-    return new GeoTIFFImage(
-      await this.requestIFD(index),
-      this.littleEndian, this.cache, this.source,
-    );
+    if (!this.cache) {
+      return new GeoTIFFImage(
+        await this.requestIFD(index),
+        this.littleEndian, this.cache, this.source,
+      );
+    }
+    // The tile cache lives on the image, so with caching enabled every call
+    // for the same index has to return the same image.
+    if (!this.imageRequests[index]) {
+      this.imageRequests[index] = this.requestIFD(index).then(
+        (fileDirectory) => new GeoTIFFImage(fileDirectory, this.littleEndian, this.cache, this.source),
+      );
+    }
+    return this.imageRequests[index];
   }
 
   /**
@@ -659,10 +671,7 @@ class MultiGeoTIFF extends GeoTIFFBase {
       const imageFile = this.imageFiles[i];
       for (let ii = 0; ii < this.imageCounts[i]; ii++) {
         if (index === visited) {
-          return new GeoTIFFImage(
-            await imageFile.requestIFD(relativeIndex),
-            imageFile.littleEndian, imageFile.cache, imageFile.source,
-          );
+          return imageFile.getImage(relativeIndex);
         }
         visited++;
         relativeIndex++;
@@ -695,7 +704,7 @@ export { MultiGeoTIFF };
 /**
  * Creates a new GeoTIFF from a remote URL.
  * @param {string} url The URL to access the image from
- * @param {SourceOptions} [options] Additional options to pass to the source.
+ * @param {SourceOptions & GeoTIFFOptions} [options] Additional options to pass to the source.
  *                           See {@link makeRemoteSource} for details.
  * @param {AbortSignal} [signal] An AbortSignal that may be signalled if the request is
  *                               to be aborted
@@ -703,13 +712,13 @@ export { MultiGeoTIFF };
  */
 export async function fromUrl(url, options = {}, signal) {
   const remoteOptions = { blockSize: 65536, ...options };
-  return GeoTIFF.fromSource(makeRemoteSource(url, remoteOptions), undefined, signal);
+  return GeoTIFF.fromSource(makeRemoteSource(url, remoteOptions), options, signal);
 }
 
 /**
  * Creates a new GeoTIFF from a custom {@link BaseClient}.
  * @param {BaseClient} client The client.
- * @param {SourceOptions} [options] Additional options to pass to the source.
+ * @param {SourceOptions & GeoTIFFOptions} [options] Additional options to pass to the source.
  *                           See {@link makeCustomSource} for details.
  * @param {AbortSignal} [signal] An AbortSignal that may be signalled if the request is
  *                               to be aborted
@@ -717,7 +726,7 @@ export async function fromUrl(url, options = {}, signal) {
  */
 export async function fromCustomClient(client, options = {}, signal) {
   const customOptions = { blockSize: 65536, ...options };
-  return GeoTIFF.fromSource(makeCustomSource(client, customOptions), undefined, signal);
+  return GeoTIFF.fromSource(makeCustomSource(client, customOptions), options, signal);
 }
 
 /**
@@ -766,7 +775,7 @@ export async function fromBlob(blob, signal) {
  * Construct a MultiGeoTIFF from the given URLs.
  * @param {string} mainUrl The URL for the main file.
  * @param {string[]} overviewUrls An array of URLs for the overview images.
- * @param {SourceOptions} [options] Additional options to pass to the source.
+ * @param {SourceOptions & GeoTIFFOptions} [options] Additional options to pass to the source.
  *                           See [makeRemoteSource]{@link module:source.makeRemoteSource}
  *                           for details.
  * @param {AbortSignal} [signal] An AbortSignal that may be signalled if the request is
@@ -775,9 +784,9 @@ export async function fromBlob(blob, signal) {
  */
 export async function fromUrls(mainUrl, overviewUrls = [], options = {}, signal) {
   const remoteOptions = { blockSize: 65536, ...options };
-  const mainFile = await GeoTIFF.fromSource(makeRemoteSource(mainUrl, remoteOptions), undefined, signal);
+  const mainFile = await GeoTIFF.fromSource(makeRemoteSource(mainUrl, remoteOptions), options, signal);
   const overviewFiles = await Promise.all(
-    overviewUrls.map((url) => GeoTIFF.fromSource(makeRemoteSource(url, remoteOptions), undefined, signal)),
+    overviewUrls.map((url) => GeoTIFF.fromSource(makeRemoteSource(url, remoteOptions), options, signal)),
   );
 
   return new MultiGeoTIFF(mainFile, overviewFiles);
