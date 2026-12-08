@@ -68,8 +68,9 @@ export class HttpClient extends BaseClient {
 
             // concatenate all chunks and resolve the promise with the resulting buffer
             response.on('end', () => {
-              const data = Buffer.concat(chunks).buffer;
-              resolveData(data);
+              const data = Buffer.concat(chunks);
+              // small buffers share node's buffer pool, so copy out only this buffer's bytes
+              resolveData(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
             });
             response.on('error', reject);
           });
