@@ -422,7 +422,7 @@ To build the library do:
 npm run build
 ```
 
-The output is written to `dist-browser/main.js` and `dist-node/main.js`.
+The output is written to `dist-browser/geotiff.js` and `dist-node/geotiff.js`.
 
 ## Install
 
@@ -449,12 +449,16 @@ const { fromUrl, fromUrls, fromArrayBuffer, fromBlob } = GeoTIFF;
 import GeoTIFF, { fromUrl, fromUrls, fromArrayBuffer, fromBlob } from 'geotiff';
 ```
 
-or:
+To host the browser bundle yourself, copy `dist-browser/geotiff.js` from the
+package to your web server. Load it with a regular script tag. It provides the
+`GeoTIFF` global, which you can also use from a module on the same page:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/geotiff"></script>
-<script>
-  console.log(GeoTIFF);
+<script src="./geotiff.js"></script>
+<script type="module">
+  const tiff = await GeoTIFF.fromUrl('./image.tif');
+  const image = await tiff.getImage();
+  console.log(image.getWidth(), image.getHeight());
 </script>
 ```
 
