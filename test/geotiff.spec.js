@@ -647,11 +647,10 @@ describe('RGB-tests', () => {
     return image.readRasters(options);
   })();
 
-  // TODO: disabled, as in CI environment such images are not similar enough
-  // it('should work with CMYK files', async () => {
-  //   const tiff = await GeoTIFF.fromSource(createSource('cmyk.tif'));
-  //   await performRGBTest(tiff, options, comparisonRaster, 1);
-  // });
+  it('should work with CMYK files', async () => {
+    const tiff = await GeoTIFF.fromSource(createSource('cmyk.tif'));
+    await performRGBTest(tiff, options, comparisonRaster, 1);
+  });
 
   it('should work with YCbCr files', async () => {
     const tiff = await GeoTIFF.fromSource(createSource('ycbcr.tif'));
@@ -770,6 +769,34 @@ describe('RGB-tests for CIELab images', () => {
         expect(value).to.be.closeTo(expected[i], 1);
       });
     }
+  });
+});
+
+describe('RGB-tests for CMYK images', () => {
+  it('should map CMYK samples to the full 0-255 range', async () => {
+    // white, black (K only), cyan, 50% gray (K only) and a mixed color
+    const cmyk = new Uint8Array([
+      0, 0, 0, 0,
+      0, 0, 0, 255,
+      255, 0, 0, 0,
+      0, 0, 0, 128,
+      10, 20, 30, 40,
+    ]);
+    const buffer = await writeArrayBuffer(cmyk, {
+      width: 5, height: 1, SamplesPerPixel: 4, PhotometricInterpretation: 5,
+    });
+    const tiff = await fromArrayBuffer(buffer);
+    const image = await tiff.getImage();
+    const rgb = await image.readRGB({ interleave: true });
+
+    // each channel is round((255 - C) * (255 - K) / 255)
+    expect(Array.from(rgb)).to.deep.equal([
+      255, 255, 255,
+      0, 0, 0,
+      0, 255, 255,
+      127, 127, 127,
+      207, 198, 190,
+    ]);
   });
 });
 
