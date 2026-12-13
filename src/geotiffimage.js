@@ -952,8 +952,17 @@ class GeoTIFFImage {
    */
   getOrigin() {
     const tiePoints = this.fileDirectory.getValue('ModelTiepoint');
+    const modelPixelScale = this.fileDirectory.getValue('ModelPixelScale');
     const modelTransformation = this.fileDirectory.getValue('ModelTransformation');
-    if (tiePoints && tiePoints.length === 6) {
+    if (tiePoints && tiePoints.length === 6 && modelPixelScale) {
+      return [
+        tiePoints[3] - (tiePoints[0] * modelPixelScale[0]),
+        tiePoints[4] + (tiePoints[1] * modelPixelScale[1]),
+        tiePoints[5] - (tiePoints[2] * (modelPixelScale[2] || 0)),
+      ];
+    }
+    if (tiePoints && tiePoints.length === 6
+      && tiePoints[0] === 0 && tiePoints[1] === 0 && tiePoints[2] === 0) {
       return [
         tiePoints[3],
         tiePoints[4],
@@ -993,7 +1002,7 @@ class GeoTIFFImage {
       if (modelTransformation[1] === 0 && modelTransformation[4] === 0) {
         return [
           modelTransformation[0],
-          -modelTransformation[5],
+          modelTransformation[5],
           modelTransformation[10],
         ];
       }
