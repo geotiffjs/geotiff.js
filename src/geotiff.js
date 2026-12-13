@@ -415,6 +415,7 @@ class GeoTIFF extends GeoTIFFBase {
     this.cache = options.cache || false;
     /** @type {Array<Promise<import('./imagefiledirectory.js').ImageFileDirectory> | undefined>} */
     this.ifdRequests = [];
+    this.visitedIFDOffsets = new Set([firstIFDOffset]);
     /** @type {Record<string, unknown>|null} */
     this.ghostValues = null;
   }
@@ -473,10 +474,15 @@ class GeoTIFF extends GeoTIFFBase {
         throw new Error('Previous IFD request missing');
       }
       const previousIfd = await previousPromise;
-      if (previousIfd.nextIFDByteOffset === 0) {
+      const { nextIFDByteOffset } = previousIfd;
+      if (nextIFDByteOffset === 0) {
         throw new GeoTIFFImageIndexError(index);
       }
-      return this.parser.parseFileDirectoryAt(previousIfd.nextIFDByteOffset);
+      if (this.visitedIFDOffsets.has(nextIFDByteOffset)) {
+        throw new Error(`Invalid TIFF: cyclic IFD chain at byte offset ${nextIFDByteOffset}`);
+      }
+      this.visitedIFDOffsets.add(nextIFDByteOffset);
+      return this.parser.parseFileDirectoryAt(nextIFDByteOffset);
     })();
     return this.ifdRequests[index];
   }
