@@ -165,8 +165,8 @@ function getValues(outValues = null, readMethod, dataSlice, fieldType, count, of
 
 /**
  * Lazily-loaded array for large TIFF field values that are fetched on-demand.
- * Supports loading individual indices or the entire array. Uses a bitmap to track
- * which values have been loaded to avoid redundant fetches.
+ * Supports loading individual indices or the entire array. Caches only the
+ * requested indices until the entire array is loaded.
  */
 class DeferredArray {
   /**
@@ -185,11 +185,11 @@ class DeferredArray {
     this.bigTiff = bigTiff;
     this.fieldType = fieldType;
     this.length = length;
-    this.data = getArrayForSamples(fieldType, length);
     this.itemSize = getFieldTypeSize(fieldType);
-    this.maskBitmap = new Uint8Array(Math.ceil(length / 8));
     this.fetchIndexPromises = new Map();
     this.fullFetchPromise = null;
+    /** @type {import('./geotiff.js').TypedArray|Array<number>|null} */
+    this.data = null;
   }
 
   /**
@@ -202,15 +202,18 @@ class DeferredArray {
       this.fullFetchPromise = this.source.fetch([{
         offset: this.arrayOffset,
         length: this.itemSize * this.length,
-      }]).then((data) => {
+      }]).then(([data]) => {
+        if (data.byteLength < this.itemSize * this.length) {
+          throw new RangeError('Truncated TIFF tag data');
+        }
         const dataSlice = new DataSlice(
-          data[0],
+          data,
           this.arrayOffset,
           this.littleEndian,
           this.bigTiff,
         );
-        const result = getValues(
-          this.data,
+        this.data = getValues(
+          null,
           getDataSliceReader(dataSlice, this.fieldType),
           dataSlice,
           this.fieldType,
@@ -219,13 +222,9 @@ class DeferredArray {
           true,
         );
 
-        // Mark all items as loaded in the bitmap
-        this.maskBitmap.fill(0xFF);
-
-        // Clean up any pending individual fetch promises since all data is now loaded
         this.fetchIndexPromises.clear();
 
-        return result;
+        return this.data;
       });
     }
     return this.fullFetchPromise;
@@ -240,41 +239,30 @@ class DeferredArray {
    * @throws {RangeError} If index is out of bounds
    */
   async get(index) {
-    if (index < 0 || index >= this.data.length) {
-      throw new RangeError(
-        `Index ${index} out of bounds for length ${this.data.length}`,
-      );
+    if (!Number.isInteger(index) || index < 0 || index >= this.length) {
+      throw new RangeError(`Index ${index} out of bounds for length ${this.length}`);
     }
 
-    const byteIndex = Math.floor(index / 8);
-    const bitMask = 1 << index % 8;
-    const offset = this.arrayOffset + (index * this.itemSize);
-
-    if ((this.maskBitmap[byteIndex] & bitMask) === 0) {
-      if (!this.fetchIndexPromises.has(index)) {
-        const fetchPromise = this.source.fetch([{
-          offset,
-          length: this.itemSize,
-        }]).then((data) => {
-          const dataSlice = new DataSlice(
-            data[0],
-            this.arrayOffset + (index * this.itemSize),
-            this.littleEndian,
-            this.bigTiff,
-          );
-          const readMethod = getDataSliceReader(dataSlice, this.fieldType);
-          const value = readMethod.call(dataSlice, offset);
-
-          this.data[index] = value;
-          this.maskBitmap[byteIndex] |= bitMask;
-          this.fetchIndexPromises.delete(index);
-          return value;
-        });
-        this.fetchIndexPromises.set(index, fetchPromise);
-      }
-      return this.fetchIndexPromises.get(index);
+    if (this.data) {
+      return this.data[index];
     }
-    return this.data[index];
+
+    if (!this.fetchIndexPromises.has(index)) {
+      const offset = this.arrayOffset + (index * this.itemSize);
+      const fetchPromise = this.source.fetch([{
+        offset,
+        length: this.itemSize,
+      }]).then(([data]) => {
+        const dataSlice = new DataSlice(data, offset, this.littleEndian, this.bigTiff);
+        const readMethod = getDataSliceReader(dataSlice, this.fieldType);
+        return readMethod.call(dataSlice, offset);
+      }).catch((error) => {
+        this.fetchIndexPromises.delete(index);
+        throw error;
+      });
+      this.fetchIndexPromises.set(index, fetchPromise);
+    }
+    return this.fetchIndexPromises.get(index);
   }
 }
 
@@ -558,7 +546,13 @@ export class ImageFileDirectoryParser {
       } else {
         // resolve the reference to the actual byte range
         const actualOffset = dataSlice.readOffset(valueOffset);
-        const length = getFieldTypeSize(fieldType) * typeCount;
+        const length = fieldTypeLength * typeCount;
+        const endOffset = actualOffset + length;
+        const { fileSize } = this.source;
+        if (!Number.isSafeInteger(endOffset) || actualOffset < 0 || length < 0
+            || (fileSize != null && endOffset > fileSize)) {
+          throw new RangeError(`Invalid TIFF tag byte range for tag ${fieldTag}`);
+        }
 
         // check, whether we actually cover the referenced byte range
         if (dataSlice.covers(actualOffset, length)) {
@@ -576,6 +570,9 @@ export class ImageFileDirectoryParser {
           // TODO: instead of fetching the slice right here, collect all slices and fetch them together
           // to allow conjoined requests
           const fieldDataSlice = await this.getSlice(actualOffset, length);
+          if (!fieldDataSlice.covers(actualOffset, length)) {
+            throw new RangeError('Truncated TIFF tag data');
+          }
           fieldValues = getValues(
             getArrayForSamples(fieldType, typeCount),
             getDataSliceReader(fieldDataSlice, fieldType),
@@ -597,6 +594,9 @@ export class ImageFileDirectoryParser {
         } else {
           deferredFieldValues = async () => {
             const fieldDataSlice = await this.getSlice(actualOffset, length);
+            if (!fieldDataSlice.covers(actualOffset, length)) {
+              throw new RangeError('Truncated TIFF tag data');
+            }
             return getValues(
               getArrayForSamples(fieldType, typeCount),
               getDataSliceReader(fieldDataSlice, fieldType),

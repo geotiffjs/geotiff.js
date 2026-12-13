@@ -10,6 +10,10 @@ class ArrayBufferSource extends BaseSource {
     this.arrayBuffer = arrayBuffer;
   }
 
+  get fileSize() {
+    return this.arrayBuffer.byteLength;
+  }
+
   /**
    * @param {import('./basesource.js').Slice} slice
    * @param {AbortSignal} [signal]
