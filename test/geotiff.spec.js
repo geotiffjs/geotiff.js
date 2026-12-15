@@ -1914,6 +1914,19 @@ describe('writeTests', () => {
     const image = await (await fromArrayBuffer(buffer)).getImage();
     expect(image.getOrigin()).to.deep.equal([500, 1000, 0]);
   });
+  it('round-trips signed integer typed arrays', async () => {
+    const cases = [
+      Int8Array.from([-128, -1, 0, 127]),
+      Int16Array.from([-32768, -1, 0, 32767]),
+      Int32Array.from([-2147483648, -1, 0, 2147483647]),
+    ];
+    for (const values of cases) {
+      const buffer = writeArrayBuffer(values, { width: 2, height: 2 });
+      const image = await (await fromArrayBuffer(buffer)).getImage();
+      expect(image.getSampleFormat()).to.equal(2);
+      expect((await image.readRasters())[0]).to.deep.equal(values);
+    }
+  });
 });
 
 describe('BlockedSource Test', () => {
