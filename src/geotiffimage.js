@@ -16,20 +16,6 @@ import { resample, resampleInterleaved } from './resample.js';
 /** @import {ReadRGBOptions} from "./geotiff.js" */
 
 /**
- * @param {Array<number>|TypedArray} array
- * @param {number} start
- * @param {number} end
- * @returns {number}
- */
-function sum(array, start, end) {
-  let s = 0;
-  for (let i = start; i < end; ++i) {
-    s += array[i];
-  }
-  return s;
-}
-
-/**
  * @param {1|2|3} format
  * @param {number} bitsPerSample
  * @param {number|ArrayBufferLike} sizeOrData
@@ -517,7 +503,11 @@ class GeoTIFFImage {
         if (typeof bitsPerSample !== 'object') {
           throw new Error('Expected BitsPerSample to be an array or typed array.');
         }
-        srcSampleOffsets.push(sum(bitsPerSample, 0, samples[i]) / 8);
+        let offset = 0;
+        for (let j = 0; j < samples[i]; ++j) {
+          offset += this.getSampleByteSize(j);
+        }
+        srcSampleOffsets.push(offset);
       } else {
         srcSampleOffsets.push(0);
       }

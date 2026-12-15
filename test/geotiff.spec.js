@@ -411,11 +411,11 @@ describe('n-bit uint tests', () => {
       const truncValue = (1 << n) - 1;
 
       const origTiff = await GeoTIFF.fromSource(createSource('stripped.tiff'));
-      const origData = await (await origTiff.getImage()).readRasters({ window: wnd, samples: [0] });
+      const origData = await (await origTiff.getImage()).readRasters({ window: wnd });
 
       const testTiff = await GeoTIFF.fromSource(createSource(`n_bit_${n}.tiff`));
       const testImage = await testTiff.getImage();
-      const testData = await testImage.readRasters({ window: wnd, samples: [0] });
+      const testData = await testImage.readRasters({ window: wnd });
 
       expect(testImage.getBitsPerSample()).to.equal(n);
 
