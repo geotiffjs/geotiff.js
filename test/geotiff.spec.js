@@ -1904,6 +1904,16 @@ describe('writeTests', () => {
     expect(error).to.be.an('Error');
     expect(error.message).to.include('Writing of IFDs with more than 1000 bytes is not supported');
   });
+  it('keeps a supplied ModelTiepoint when no GeoKey is given', async () => {
+    const buffer = writeArrayBuffer(new Uint8Array([1, 2, 3, 4]), {
+      width: 2,
+      height: 2,
+      ModelPixelScale: [10, 10, 0],
+      ModelTiepoint: [0, 0, 0, 500, 1000, 0],
+    });
+    const image = await (await fromArrayBuffer(buffer)).getImage();
+    expect(image.getOrigin()).to.deep.equal([500, 1000, 0]);
+  });
 });
 
 describe('BlockedSource Test', () => {

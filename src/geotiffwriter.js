@@ -568,7 +568,7 @@ export function writeGeotiff(data, metadata) {
   // if didn't pass in projection information, assume the popular 4326 "geographic projection"
   if (!finalMetadata.hasOwnProperty('GeographicTypeGeoKey') && !finalMetadata.hasOwnProperty('ProjectedCSTypeGeoKey')) {
     finalMetadata.GeographicTypeGeoKey = 4326;
-    if (!finalMetadata.ModelTransformation) {
+    if (!finalMetadata.ModelTiepoint && !finalMetadata.ModelTransformation) {
       finalMetadata.ModelTiepoint = [0, 0, 0, -180, 90, 0]; // raster fits whole globe
     }
     finalMetadata.GeogCitationGeoKey = 'WGS 84';
