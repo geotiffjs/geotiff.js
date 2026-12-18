@@ -57,7 +57,14 @@ export function fromPalette(
   return rgbRaster;
 }
 
-export function fromCMYK(cmykRaster: TypedArrayWithDimensions): Uint8Array {
+/**
+ * @param cmykRaster the interleaved CMYK raster
+ * @param max the largest sample value (full scale), e.g. `2 ** BitsPerSample - 1`
+ */
+export function fromCMYK(
+  cmykRaster: TypedArrayWithDimensions,
+  max: number
+): Uint8Array {
   const { width, height } = cmykRaster;
   const rgbRaster = new Uint8Array(width * height * 3);
   for (let i = 0, j = 0; i < cmykRaster.length; i += 4, j += 3) {
@@ -66,9 +73,9 @@ export function fromCMYK(cmykRaster: TypedArrayWithDimensions): Uint8Array {
     const y = cmykRaster[i + 2];
     const k = cmykRaster[i + 3];
 
-    rgbRaster[j] = Math.round(((255 - c) * (255 - k)) / 255);
-    rgbRaster[j + 1] = Math.round(((255 - m) * (255 - k)) / 255);
-    rgbRaster[j + 2] = Math.round(((255 - y) * (255 - k)) / 255);
+    rgbRaster[j] = Math.round(((max - c) * (max - k) * 255) / (max * max));
+    rgbRaster[j + 1] = Math.round(((max - m) * (max - k) * 255) / (max * max));
+    rgbRaster[j + 2] = Math.round(((max - y) * (max - k) * 255) / (max * max));
   }
   return rgbRaster;
 }
