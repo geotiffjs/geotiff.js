@@ -1,5 +1,8 @@
 import fs from 'fs';
+import { promisify } from 'util';
 import { BaseSource } from './basesource.js';
+
+const statAsync = promisify(fs.fstat);
 
 /**
  * @param {number} fd
@@ -63,6 +66,12 @@ class FileSource extends BaseSource {
     super();
     this.path = path;
     this.openRequest = openAsync(path, 'r');
+    /** @type {number|null} */
+    this._fileSize = null;
+  }
+
+  get fileSize() {
+    return this._fileSize;
   }
 
   /**
@@ -73,17 +82,21 @@ class FileSource extends BaseSource {
   async fetchSlice(slice, _signal) {
     // TODO: use `signal`
     const fd = await this.openRequest;
-    const { buffer } = await readAsync(
+    if (this._fileSize === null) {
+      this._fileSize = (await statAsync(fd)).size;
+    }
+    const length = Math.min(slice.length, Math.max(0, this._fileSize - slice.offset));
+    const { bytesRead, buffer } = await readAsync(
       fd,
-      new Uint8Array(slice.length),
+      new Uint8Array(length),
       0,
-      slice.length,
+      length,
       slice.offset,
     );
     return {
-      data: buffer.buffer,
+      data: bytesRead === buffer.byteLength ? buffer.buffer : buffer.buffer.slice(0, bytesRead),
       offset: slice.offset,
-      length: slice.length,
+      length: bytesRead,
     };
   }
 
