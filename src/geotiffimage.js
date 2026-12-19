@@ -695,7 +695,7 @@ class GeoTIFFImage {
       const bitsPerSample = bitsPerSample_
         ? Math.max.apply(null, Array.from(bitsPerSample_)) : 8;
       valueArrays = arrayForType(format, bitsPerSample, numPixels * samples.length);
-      if (fillValue) {
+      if (fillValue !== undefined) {
         if (Array.isArray(fillValue)) {
           throw new Error('When reading interleaved data, fillValue must be a single number.');
         }
@@ -707,7 +707,7 @@ class GeoTIFFImage {
         const valueArray = this.getArrayForSample(samples[i], numPixels);
         if (Array.isArray(fillValue) && i < fillValue.length) {
           valueArray.fill(fillValue[i]);
-        } else if (fillValue && !Array.isArray(fillValue)) {
+        } else if (typeof fillValue === 'number') {
           valueArray.fill(fillValue);
         }
         valueArrays.push(valueArray);
