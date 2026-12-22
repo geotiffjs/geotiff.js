@@ -798,6 +798,32 @@ describe('RGB-tests for CMYK images', () => {
       207, 198, 190,
     ]);
   });
+
+  it('should scale 16-bit CMYK samples to the full 0-255 range', async () => {
+    // white, black (K only), cyan, 50% gray (K only) and the mixed color above times 257
+    const cmyk = new Uint16Array([
+      0, 0, 0, 0,
+      0, 0, 0, 65535,
+      65535, 0, 0, 0,
+      0, 0, 0, 32768,
+      2570, 5140, 7710, 10280,
+    ]);
+    const buffer = await writeArrayBuffer(cmyk, {
+      width: 5, height: 1, SamplesPerPixel: 4, PhotometricInterpretation: 5,
+    });
+    const tiff = await fromArrayBuffer(buffer);
+    const image = await tiff.getImage();
+    const rgb = await image.readRGB({ interleave: true });
+
+    // each channel is round((65535 - C) * (65535 - K) * 255 / 65535 ** 2)
+    expect(Array.from(rgb)).to.deep.equal([
+      255, 255, 255,
+      0, 0, 0,
+      0, 255, 255,
+      127, 127, 127,
+      207, 198, 190,
+    ]);
+  });
 });
 
 describe('Abort signal', () => {

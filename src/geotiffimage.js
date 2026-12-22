@@ -840,7 +840,7 @@ class GeoTIFFImage {
         data = fromPalette(raster, /** @type {Uint16Array} */ (await fileDirectory.loadValue('ColorMap')));
         break;
       case photometricInterpretations.CMYK:
-        data = fromCMYK(raster);
+        data = fromCMYK(raster, max);
         break;
       case photometricInterpretations.YCbCr:
         data = fromYCbCr(raster);
