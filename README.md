@@ -217,13 +217,13 @@ If you're using the `Pool` class directly (most users don't):
 
 **Before (v2)**:
 ```javascript
-const pool = new GeoTIFF.Pool();
+const pool = new Pool();
 const decoded = await pool.decode(fileDirectory, buffer);
 ```
 
 **After (v3)**:
 ```javascript
-const pool = new GeoTIFF.Pool();
+const pool = new Pool();
 const compression = fileDirectory.getValue('Compression');
 const params = await getDecoderParameters(compression, fileDirectory);
 const boundPool = pool.bindParameters(compression, params);
@@ -600,7 +600,9 @@ geotiff.js provides the `Pool` mechanism which uses WebWorkers to split the amou
 of work on multiple 'threads'.
 
 ```javascript
-const pool = new GeoTIFF.Pool();
+import { Pool } from 'geotiff';
+
+const pool = new Pool();
 const data = await image.readRasters({ pool });
 ```
 
@@ -664,7 +666,7 @@ const multiTiff = await fromUrls(
 
 ### AbortController Support
 
-Geotiff.js supports the use of [`AbortController`s](https://developer.mozilla.org/en-US/docs/Web/API/AbortController). Calls to `getRasters`, `readRGB` and `getTileOrStrip` will throw an `Error` with name `AbortSignal` similar to the browser's `fetch` behavior.
+Geotiff.js supports the use of [`AbortController`s](https://developer.mozilla.org/en-US/docs/Web/API/AbortController). Calls to `readRasters`, `readRGB` and `getTileOrStrip` will throw an `Error` with name `AbortError` similar to the browser's `fetch` behavior.
 
 ```javascript
 const tiff = await fromUrl(source);
@@ -673,7 +675,7 @@ const { signal } = abortController;
 abortController.abort();
 try {
   const data = await tiff.readRasters({ signal });
-} catch(e) {
+} catch (err) {
   if (err.name === 'AbortError') {
     // do stuff
   }
