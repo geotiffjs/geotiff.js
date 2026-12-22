@@ -1002,6 +1002,16 @@ describe('COG tests', async () => {
 });
 
 describe('fillValue', async () => {
+  for (const interleave of [false, true]) {
+    it(`should preserve NaN outside a floating-point image (interleave: ${interleave})`, async () => {
+      const buffer = await writeArrayBuffer(new Float32Array([0, 7.5]), { width: 2, height: 1 });
+      const tiff = await fromArrayBuffer(buffer);
+      const image = await tiff.getImage();
+      const data = await image.readRasters({ window: [-1, 0, 2, 1], fillValue: NaN, interleave });
+      expect(Array.from(interleave ? data : data[0])).to.deep.equal([NaN, 0, 7.5]);
+    });
+  }
+
   it('should fill pixels outside the image area (to the left and above)', async () => {
     const tiff = await GeoTIFF.fromSource(createSource('cog.tiff'));
     const image = await tiff.getImage(0);
