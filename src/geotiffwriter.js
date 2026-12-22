@@ -381,6 +381,12 @@ const encodeImage = (values, width, height, metadata) => {
       view.setFloat64(0, value, false);
     } else if (dataType === 'Float32Array') {
       view.setFloat32(0, value, false);
+    } else if (dataType === 'Int32Array') {
+      view.setInt32(0, value, false);
+    } else if (dataType === 'Int16Array') {
+      view.setInt16(0, value, false);
+    } else if (dataType === 'Int8Array') {
+      view.setInt8(0, value);
     } else if (dataType === 'Uint32Array') {
       view.setUint32(0, value, false);
     } else if (dataType === 'Uint16Array') {
