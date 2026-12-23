@@ -9,6 +9,10 @@ class FileReaderSource extends BaseSource {
     this.file = file;
   }
 
+  get fileSize() {
+    return this.file.size;
+  }
+
   /**
    * @param {import('./basesource.js').Slice} slice
    * @param {AbortSignal} signal
