@@ -585,13 +585,16 @@ class GeoTIFFImage {
 
     if ((width && (imageWindow[2] - imageWindow[0]) !== width)
         || (height && (imageWindow[3] - imageWindow[1]) !== height)) {
+      // when only one of width/height is given, the other one is not resampled
+      const outWidth = width ?? imageWindow[2] - imageWindow[0];
+      const outHeight = height ?? imageWindow[3] - imageWindow[1];
       let resampled;
       if (interleave) {
         resampled = resampleInterleaved(
           /** @type {TypedArray} */ (valueArrays),
           imageWindow[2] - imageWindow[0],
           imageWindow[3] - imageWindow[1],
-          /** @type {number} */ (width), /** @type {number} */ (height),
+          outWidth, outHeight,
           samples.length,
           resampleMethod,
         );
@@ -600,14 +603,14 @@ class GeoTIFFImage {
           /** @type {TypedArray[]} */ (valueArrays),
           imageWindow[2] - imageWindow[0],
           imageWindow[3] - imageWindow[1],
-          /** @type {number} */ (width), /** @type {number} */ (height),
+          outWidth, outHeight,
           resampleMethod,
         );
       }
 
       const resampledWithDimensions = /** @type {ReadRasterResult} */ (resampled);
-      resampledWithDimensions.width = width ?? imageWindow[2] - imageWindow[0];
-      resampledWithDimensions.height = height ?? imageWindow[3] - imageWindow[1];
+      resampledWithDimensions.width = outWidth;
+      resampledWithDimensions.height = outHeight;
       return resampledWithDimensions;
     }
 
