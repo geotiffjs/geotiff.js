@@ -192,3 +192,34 @@ describe('GeoTIFFImage georeferencing', () => {
     expect(image.getBoundingBox(true)).to.deep.equal([500000, 4499900, 500100, 4500000]);
   });
 });
+
+describe('GeoTIFFImage resampling', () => {
+  // 4x4 image with the values 1 to 16
+  async function getTestImage() {
+    const values = Uint8Array.from({ length: 16 }, (_, i) => i + 1);
+    const tiff = await fromArrayBuffer(await writeArrayBuffer(values, { width: 4, height: 4 }));
+    return tiff.getImage();
+  }
+
+  it('should keep the height of the window when only width is given', async () => {
+    const image = await getTestImage();
+
+    const [band] = await image.readRasters({ width: 2 });
+    expect(Array.from(band)).to.deep.equal([1, 3, 5, 7, 9, 11, 13, 15]);
+
+    const interleaved = await image.readRasters({ width: 2, window: [0, 2, 4, 4], interleave: true });
+    expect(interleaved.width).to.equal(2);
+    expect(interleaved.height).to.equal(2);
+    expect(Array.from(interleaved)).to.deep.equal([9, 11, 13, 15]);
+  });
+
+  it('should keep the width of the window when only height is given', async () => {
+    const image = await getTestImage();
+
+    const [band] = await image.readRasters({ height: 2 });
+    expect(Array.from(band)).to.deep.equal([1, 2, 3, 4, 9, 10, 11, 12]);
+
+    const [red] = await image.readRGB({ height: 2 });
+    expect(Array.from(red)).to.deep.equal([1, 2, 3, 4, 9, 10, 11, 12]);
+  });
+});
