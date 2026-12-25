@@ -469,6 +469,22 @@ describe('n-bit uint tests', () => {
         }
       }
     });
+
+    it(`should correctly read ${n}-bit big-endian datasets`, async () => {
+      const truncValue = (1 << n) - 1;
+
+      const origTiff = await GeoTIFF.fromSource(createSource('stripped.tiff'));
+      const origData = await (await origTiff.getImage()).readRasters({ window: wnd, samples: [0] });
+
+      const testTiff = await GeoTIFF.fromSource(createSource(`n_bit_big_endian_${n}.tiff`));
+      const testImage = await testTiff.getImage();
+      const testData = await testImage.readRasters({ window: wnd, samples: [0] });
+
+      expect(testImage.getBitsPerSample()).to.equal(n);
+      expect(testTiff.littleEndian).to.be.false;
+
+      expect(Array.from(testData[0])).to.deep.equal(Array.from(origData[0], (v) => Math.min(v, truncValue)));
+    });
   }
 
   it('should correctly read 16-bit float pixel interleaved datasets', async () => {
@@ -634,6 +650,17 @@ describe('Empty tile tests', () => {
     for (let i = 0; i < rgb.length; ++i) {
       const compSample = comp[i] === 0 ? 256 : comp[i];
       maxDiff = Math.max(maxDiff, Math.abs(compSample - rgb[i]));
+    }
+    expect(maxDiff).to.equal(0);
+  });
+
+  it('should interpret empty big-endian uint16 tiles and nodata==256', async () => {
+    const comp = await readImage('empty_tiles_16_nodata256.tiff');
+    const rgb = await readImage('empty_tiles_16_nodata256_big_endian.tiff');
+    expect(rgb).to.have.lengthOf(comp.length);
+    let maxDiff = 0;
+    for (let i = 0; i < rgb.length; ++i) {
+      maxDiff = Math.max(maxDiff, Math.abs(comp[i] - rgb[i]));
     }
     expect(maxDiff).to.equal(0);
   });

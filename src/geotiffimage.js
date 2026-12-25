@@ -83,6 +83,9 @@ function arrayForType(format, bitsPerSample, sizeOrData) {
   throw Error('Unsupported data format/bitsPerSample');
 }
 
+// typed arrays use the byte order of the platform
+const platformLittleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+
 /**
  * @param {1|2|3} format
  * @param {number} bitsPerSample
@@ -400,7 +403,8 @@ class GeoTIFFImage {
    * @param {DecoderWorker|import("./geotiff.js").BaseDecoder} poolOrDecoder the decoder or decoder pool
    * @param {AbortSignal} [signal] An AbortSignal that may be signalled if the request is
    *                               to be aborted
-   * @returns {Promise.<{x: number, y: number, sample: number, data: ArrayBufferLike}>} the decoded strip or tile
+   * @returns {Promise.<{x: number, y: number, sample: number, data: ArrayBufferLike, littleEndian: boolean}>}
+   *          the decoded strip or tile, and the byte order of its data
    */
   async getTileOrStrip(x, y, sample, poolOrDecoder, signal) {
     const numTilesPerRow = Math.ceil(this.getWidth() / this.getTileWidth());
@@ -432,19 +436,20 @@ class GeoTIFFImage {
       const data = new ArrayBuffer(nPixels * bytesPerPixel);
       const view = this.getArrayForSample(sample, data);
       view.fill(this.getGDALNoData() || 0);
-      return { x, y, sample, data };
+      return { x, y, sample, data, littleEndian: platformLittleEndian };
     }
 
     const slice = (await this.source.fetch([{ offset, length: byteCount }], signal))[0];
+    const sampleFormat = /** @type {1|2|3} */ (this.getSampleFormat());
+    const bitsPerSample = this.getBitsPerSample();
+    const isNormalized = needsNormalization(sampleFormat, bitsPerSample);
 
     let request;
     if (tiles === null || !tiles[index]) {
     // resolve each request by potentially applying array normalization
       request = (async () => {
         let data = await poolOrDecoder.decode(slice);
-        const sampleFormat = /** @type {1|2|3} */ (this.getSampleFormat());
-        const bitsPerSample = this.getBitsPerSample();
-        if (needsNormalization(sampleFormat, bitsPerSample)) {
+        if (isNormalized) {
           data = normalizeArray(
             data,
             sampleFormat,
@@ -468,7 +473,9 @@ class GeoTIFFImage {
     }
 
     // cache the tile request
-    return { x, y, sample, data: await request };
+    return {
+      x, y, sample, data: await request, littleEndian: isNormalized ? platformLittleEndian : this.littleEndian,
+    };
   }
 
   /**
@@ -525,7 +532,6 @@ class GeoTIFFImage {
     }
 
     const promises = [];
-    const { littleEndian } = this;
 
     for (let yTile = minYTile; yTile < maxYTile; ++yTile) {
       for (let xTile = minXTile; xTile < maxXTile; ++xTile) {
@@ -552,6 +558,7 @@ class GeoTIFFImage {
             const lastLine = firstLine + blockHeight;
             const lastCol = (tile.x + 1) * tileWidth;
             const reader = sampleReaders[si];
+            const { littleEndian } = tile;
 
             const ymax = Math.min(blockHeight, blockHeight - (lastLine - imageWindow[3]), imageHeight - firstLine);
             const xmax = Math.min(tileWidth, tileWidth - (lastCol - imageWindow[2]), imageWidth - firstCol);
