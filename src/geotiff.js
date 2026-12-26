@@ -496,7 +496,7 @@ class GeoTIFF extends GeoTIFFBase {
   async getImage(index = 0) {
     return new GeoTIFFImage(
       await this.requestIFD(index),
-      this.littleEndian, this.cache, this.source,
+      this.littleEndian, this.cache, this.source, this.parser,
     );
   }
 
@@ -667,7 +667,7 @@ class MultiGeoTIFF extends GeoTIFFBase {
         if (index === visited) {
           return new GeoTIFFImage(
             await imageFile.requestIFD(relativeIndex),
-            imageFile.littleEndian, imageFile.cache, imageFile.source,
+            imageFile.littleEndian, imageFile.cache, imageFile.source, imageFile.parser,
           );
         }
         visited++;

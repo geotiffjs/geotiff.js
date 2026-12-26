@@ -199,8 +199,10 @@ class GeoTIFFImage {
    * @param {Boolean} littleEndian Whether the file is encoded in little or big endian
    * @param {Boolean} cache Whether or not decoded tiles shall be cached
    * @param {import('./source/basesource.js').BaseSource} source The datasource to read from
+   * @param {import("./imagefiledirectory.js").ImageFileDirectoryParser|null} [parser] The parser to read the
+   *     SubIFDs of this image with. Without it, {@link GeoTIFFImage#getSubImage} is not available.
    */
-  constructor(fileDirectory, littleEndian, cache, source) {
+  constructor(fileDirectory, littleEndian, cache, source, parser = null) {
     this.fileDirectory = fileDirectory;
     this.littleEndian = littleEndian;
     /** @type {Array<Promise<ArrayBufferLike>>|null} */
@@ -214,6 +216,7 @@ class GeoTIFFImage {
     this.planarConfiguration = planarConfiguration;
 
     this.source = source;
+    this.parser = parser;
   }
 
   /**
@@ -222,6 +225,38 @@ class GeoTIFFImage {
    */
   getFileDirectory() {
     return this.fileDirectory;
+  }
+
+  /**
+   * Returns the number of images referenced by the SubIFDs tag of this image.
+   * These are not part of {@link GeoTIFF#getImageCount}.
+   * @returns {Promise<number>} the number of sub-images, 0 if there are none
+   */
+  async getSubImageCount() {
+    const offsets = await this.fileDirectory.loadValue('SubIFDs');
+    return offsets ? offsets.length : 0;
+  }
+
+  /**
+   * Get the n-th image referenced by the SubIFDs tag of this image, e.g. a level of
+   * an image pyramid. By default, the first is returned.
+   * @param {number} [index=0] the index of the sub-image to return.
+   * @returns {Promise<GeoTIFFImage>} the sub-image at the given index
+   * @throws {RangeError} If there is no sub-image at the given index
+   */
+  async getSubImage(index = 0) {
+    const offsets = await this.fileDirectory.loadValue('SubIFDs');
+    const offset = offsets?.[index];
+    if (offset === undefined) {
+      throw new RangeError(`No sub-image at index ${index}`);
+    }
+    if (!this.parser) {
+      throw new Error('Cannot read sub-images: the image was created without a parser');
+    }
+    return new GeoTIFFImage(
+      await this.parser.parseFileDirectoryAt(offset),
+      this.littleEndian, this.tiles !== null, this.source, this.parser,
+    );
   }
 
   /**
