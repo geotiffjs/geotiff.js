@@ -528,6 +528,15 @@ const resolution = image.getResolution();
 const bbox = image.getBoundingBox();
 ```
 
+Some files, like many microscopy images, store further images (typically the smaller
+levels of an image pyramid) in the `SubIFDs` tag of an image. These are not counted by
+`getImageCount()`, but can be reached from the image that refers to them:
+
+```javascript
+const count = await image.getSubImageCount(); // 0 if there are none
+const subImage = await image.getSubImage(0); // again a GeoTIFFImage
+```
+
 The actual raster data is not fetched and parsed automatically. This is because
 it is usually much more spacious and the decoding of the pixels can be time
 consuming due to the necessity of decompression.
