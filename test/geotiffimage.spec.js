@@ -3,6 +3,48 @@ import { expect } from 'chai';
 import { fromArrayBuffer, GeoTIFFImage, writeArrayBuffer } from '../dist-module/geotiff.js';
 import { ImageFileDirectory } from '../dist-module/imagefiledirectory.js';
 
+describe('GeoTIFFImage bilinear resampling', () => {
+  it('should exclude declared no-data samples and renormalize the remaining weights', async () => {
+    const values = new Uint8Array([0, 10, 20, 30]);
+    const options = { width: 4, height: 4, resampleMethod: 'bilinear' };
+    const buffer = await writeArrayBuffer(values, { width: 2, height: 2, GDAL_NODATA: '0' });
+    const tiff = await fromArrayBuffer(buffer);
+    const [raster] = await tiff.readRasters(options);
+
+    expect(raster[0]).to.equal(0);
+    expect(raster[1]).to.equal(10);
+    expect(raster[5]).to.equal(20);
+
+    const untagged = await fromArrayBuffer(await writeArrayBuffer(values, { width: 2, height: 2 }));
+    const [unmasked] = await untagged.readRasters(options);
+    expect(unmasked[5]).to.equal(15);
+  });
+
+  it('should handle NaN independently for each interleaved sample', async () => {
+    const values = new Float32Array([NaN, 0, NaN, 10, 20, 20, 30, 30]);
+    const buffer = await writeArrayBuffer(values, {
+      width: 2, height: 2, SamplesPerPixel: 2, GDAL_NODATA: 'nan',
+    });
+    const tiff = await fromArrayBuffer(buffer);
+    const raster = await tiff.readRasters({
+      width: 4, height: 4, interleave: true, resampleMethod: 'linear',
+    });
+
+    expect(Number.isNaN(raster[2])).to.equal(true);
+    expect(raster[10]).to.equal(25);
+    expect(raster[11]).to.equal(15);
+  });
+
+  it('should match a decimal no-data tag at the precision of Float32 samples', async () => {
+    const values = new Float32Array([-999.9, 10, 20, 30]);
+    const buffer = await writeArrayBuffer(values, { width: 2, height: 2, GDAL_NODATA: '-999.9' });
+    const tiff = await fromArrayBuffer(buffer);
+    const [raster] = await tiff.readRasters({ width: 4, height: 4, resampleMethod: 'bilinear' });
+    expect(raster[0]).to.equal(values[0]);
+    expect(raster[5]).to.equal(20);
+  });
+});
+
 describe('GeoTIFFImage georeferencing', () => {
   it('should compute origin, resolution, and bbox for ModelTiepoint at (0, 0, 0)', async () => {
     const buffer = await writeArrayBuffer(new Uint8Array(16), {

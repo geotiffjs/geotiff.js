@@ -594,6 +594,7 @@ class GeoTIFFImage {
           /** @type {number} */ (width), /** @type {number} */ (height),
           samples.length,
           resampleMethod,
+          this.getGDALNoData(),
         );
       } else {
         resampled = resample(
@@ -602,6 +603,7 @@ class GeoTIFFImage {
           imageWindow[3] - imageWindow[1],
           /** @type {number} */ (width), /** @type {number} */ (height),
           resampleMethod,
+          this.getGDALNoData(),
         );
       }
 

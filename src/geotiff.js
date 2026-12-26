@@ -115,7 +115,7 @@ export { ImageFileDirectory } from './imagefiledirectory.js';
  *                                 same as the images, resampling will be performed.
  * @property {number} [height] The desired height of the output. When the width is not the
  *                                  same as the images, resampling will be performed.
- * @property {string} [resampleMethod='nearest'] The desired resampling method.
+ * @property {string} [resampleMethod='nearest'] Bilinear interpolation ('bilinear' or 'linear') ignores GDAL no-data samples.
  * @property {AbortSignal} [signal] An AbortSignal that may be signalled if the request is
  *                                       to be aborted
  * @property {number|number[]} [fillValue] The value to use for parts of the image
@@ -133,7 +133,7 @@ export { ImageFileDirectory } from './imagefiledirectory.js';
  *                                 same as the images, resampling will be performed.
  * @property {number} [height] The desired height of the output. When the width is no the
  *                                  same as the images, resampling will be performed.
- * @property {string} [resampleMethod='nearest'] The desired resampling method.
+ * @property {string} [resampleMethod='nearest'] Bilinear interpolation ('bilinear' or 'linear') ignores GDAL no-data samples.
  * @property {boolean} [enableAlpha=false] Enable reading alpha channel if present.
  * @property {AbortSignal} [signal] An AbortSignal that may be signalled if the request is
  *                                       to be aborted
