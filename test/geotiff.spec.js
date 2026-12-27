@@ -1410,6 +1410,28 @@ describe('writeTests', () => {
     return out;
   }
 
+  it('should preserve a numeric WhiteIsZero photometric interpretation', async () => {
+    const buffer = writeArrayBuffer(new Uint8Array([0, 255]), {
+      width: 2, height: 1, PhotometricInterpretation: 0,
+    });
+    const tiff = await fromArrayBuffer(buffer);
+    const image = await tiff.getImage();
+    expect(image.fileDirectory.getValue('PhotometricInterpretation')).to.equal(0);
+    const rgb = await image.readRGB({ interleave: true });
+    expect(Array.from(rgb)).to.deep.equal([255, 255, 255, 0, 0, 0]);
+  });
+
+  it('should use the default photometric interpretation for undefined and null', async () => {
+    for (const PhotometricInterpretation of [undefined, null]) {
+      const buffer = writeArrayBuffer(new Uint8Array([0, 255]), {
+        width: 2, height: 1, PhotometricInterpretation,
+      });
+      const tiff = await fromArrayBuffer(buffer);
+      const image = await tiff.getImage();
+      expect(image.fileDirectory.getValue('PhotometricInterpretation')).to.equal(1);
+    }
+  });
+
   it('should write pixel values and metadata with sensible defaults', async () => {
     const originalValues = [1, 2, 3, 4, 5, 6, 7, 8, 9];
     const metadata = {
