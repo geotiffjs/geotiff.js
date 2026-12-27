@@ -520,14 +520,15 @@ export function writeGeotiff(data, metadata) {
     finalMetadata.ExtraSamples = metadataDefaults.ExtraSamples;
   }
 
-  // The color space of the image data.
-  // 1=black is zero and 2=RGB.
-  if (!finalMetadata.PhotometricInterpretation) {
+  // Zero is WhiteIsZero. Only default to BlackIsZero (1) or RGB (2) if omitted (undefined or null).
+  if (finalMetadata.PhotometricInterpretation == null) {
     if (!Array.isArray(finalMetadata.BitsPerSample)) {
       throw new Error('BitsPerSample must be an array when PhotometricInterpretation is not provided');
     }
     finalMetadata.PhotometricInterpretation = finalMetadata.BitsPerSample.length === 3 ? 2 : 1;
   }
+
+  finalMetadata.PhotometricInterpretation = toArray(finalMetadata.PhotometricInterpretation);
 
   // The number of components per pixel.
   if (!finalMetadata.SamplesPerPixel) {
@@ -677,7 +678,6 @@ export function writeGeotiff(data, metadata) {
     'ImageLength', // synonym of ImageHeight
     'ImageWidth',
     'Orientation',
-    'PhotometricInterpretation',
     'ProjectedCSTypeGeoKey',
     'PlanarConfiguration',
     'ResolutionUnit',
