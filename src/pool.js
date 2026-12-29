@@ -59,7 +59,7 @@ class WorkerWrapper {
     }
     this.jobs.delete(jobId);
 
-    if (error) {
+    if (error !== undefined) {
       job.reject(new Error(error));
     } else {
       job.resolve(result);
