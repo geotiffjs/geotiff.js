@@ -7,6 +7,10 @@ const defaultPoolSize = typeof navigator !== 'undefined' ? (navigator.hardwareCo
  * @module pool
  */
 
+const finalizationRegistry = new FinalizationRegistry((worker) => {
+  worker.terminate();
+});
+
 /**
  * Wrapper for a worker that can submit jobs to the worker and receive responses.
  */
@@ -17,9 +21,17 @@ class WorkerWrapper {
   constructor(worker) {
     /** @type {Worker} */
     this.worker = worker;
-    this.worker.addEventListener('message', (e) => this._onWorkerMessage(e));
     this.jobIdCounter = 0;
     this.jobs = new Map();
+    /** @type {Error|null} */
+    this.failure = null;
+    this.worker.addEventListener('message', (e) => this._onWorkerMessage(e));
+    this.worker.addEventListener('error', (e) => {
+      this.terminate(new Error(e.message || 'The decoder worker failed.'));
+    });
+    this.worker.addEventListener('messageerror', () => {
+      this.terminate(new Error('Could not deserialize the decoder worker response.'));
+    });
   }
 
   /**
@@ -42,9 +54,12 @@ class WorkerWrapper {
   _onWorkerMessage(e) {
     const { jobId, error, ...result } = e.data;
     const job = this.jobs.get(jobId);
+    if (!job) {
+      return;
+    }
     this.jobs.delete(jobId);
 
-    if (error) {
+    if (error !== undefined) {
       job.reject(new Error(error));
     } else {
       job.resolve(result);
@@ -59,32 +74,37 @@ class WorkerWrapper {
    * received from the worker.
    */
   submitJob(message, transferables) {
-    const jobId = this.newJobId();
-    let resolve;
-    let reject;
-
-    const promise = new Promise((_resolve, _reject) => {
-      resolve = _resolve;
-      reject = _reject;
-    });
-
-    this.jobs.set(jobId, { resolve, reject });
-    if (transferables) {
-      this.worker.postMessage({ ...message, jobId }, transferables);
-    } else {
-      this.worker.postMessage({ ...message, jobId });
+    if (this.failure) {
+      return Promise.reject(this.failure);
     }
-    return promise;
+    const jobId = this.newJobId();
+    return new Promise((resolve, reject) => {
+      this.jobs.set(jobId, { resolve, reject });
+      try {
+        if (transferables) {
+          this.worker.postMessage({ ...message, jobId }, transferables);
+        } else {
+          this.worker.postMessage({ ...message, jobId });
+        }
+      } catch (error) {
+        this.jobs.delete(jobId);
+        reject(error);
+      }
+    });
   }
 
-  terminate() {
+  /** @param {Error} error */
+  terminate(error = new Error('The decoder pool was destroyed.')) {
+    if (this.failure) {
+      return;
+    }
+    this.failure = error;
+    this.jobs.forEach((job) => job.reject(error));
+    this.jobs.clear();
+    finalizationRegistry.unregister(this);
     this.worker.terminate();
   }
 }
-
-const finalizationRegistry = new FinalizationRegistry((worker) => {
-  worker.terminate();
-});
 
 /**
  * Pool for workers to decode chunks of the images.
@@ -105,10 +125,14 @@ class Pool {
    * import { addDecoder, getDecoder } from 'geotiff';
    * addDecoder(5, () => import ('./my-custom-lzw').then((m) => m.default));
    * self.addEventListener('message', async (e) => {
-   *   const { id, fileDirectory, buffer } = e.data;
-   *   const decoder = await getDecoder(fileDirectory);
-   *   const decoded = await decoder.decode(fileDirectory, buffer);
-   *   self.postMessage({ decoded, id }, [decoded]);
+   *   const { jobId, compression, decoderParameters, buffer } = e.data;
+   *   try {
+   *     const decoder = await getDecoder(compression, decoderParameters);
+   *     const decoded = await decoder.decode(buffer);
+   *     self.postMessage({ decoded, jobId }, [decoded]);
+   *   } catch (error) {
+   *     self.postMessage({ error: String(error), jobId });
+   *   }
    * });
    * ```
    * The way the above code is built into a worker by the `createWorker()` function
@@ -124,14 +148,22 @@ class Pool {
     if (size) {
       this.workerWrappers = (async () => {
         const workerWrappers = [];
-        for (let i = 0; i < size; i++) {
-          const worker = createWorker();
-          const wrapper = new WorkerWrapper(worker);
-          workerWrappers.push(wrapper);
-          finalizationRegistry.register(wrapper, worker, wrapper);
+        try {
+          for (let i = 0; i < size; i++) {
+            const worker = createWorker();
+            const wrapper = new WorkerWrapper(worker);
+            workerWrappers.push(wrapper);
+            finalizationRegistry.register(wrapper, worker, wrapper);
+          }
+          return workerWrappers;
+        } catch (error) {
+          workerWrappers.forEach((wrapper) => wrapper.terminate());
+          throw error;
         }
-        return workerWrappers;
       })();
+      // A factory can fail before the caller starts decoding. Keep the original
+      // rejection available to decode() and destroy() without an unhandled rejection.
+      this.workerWrappers.catch(() => {});
     }
   }
 
@@ -144,8 +176,11 @@ class Pool {
     return {
       decode: async (buffer) => {
         if (preferWorker(compression) && this.workerWrappers) {
-          // select the worker with the lowest jobCount
-          const workerWrapper = (await this.workerWrappers).reduce((a, b) => {
+          const workers = await this.workerWrappers;
+          // Failed workers cannot accept jobs; keep using the remaining workers.
+          const available = workers.filter((worker) => !worker.failure);
+          // If all workers failed, submitJob rejects with the original error.
+          const workerWrapper = (available.length ? available : workers).reduce((a, b) => {
             return a.getJobCount() < b.getJobCount() ? a : b;
           });
           const { decoded } = await workerWrapper.submitJob({ compression, decoderParameters, buffer }, [buffer]);
@@ -159,11 +194,12 @@ class Pool {
   }
 
   async destroy() {
-    if (this.workerWrappers) {
-      (await this.workerWrappers).forEach((worker) => {
+    const workers = this.workerWrappers;
+    this.workerWrappers = null;
+    if (workers) {
+      (await workers).forEach((worker) => {
         worker.terminate();
       });
-      this.workerWrappers = null;
     }
   }
 }
