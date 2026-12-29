@@ -36,6 +36,10 @@ class TestWorker extends EventTarget {
   reply(jobId, decoded) {
     this.dispatchEvent(new MessageEvent('message', { data: { jobId, decoded } }));
   }
+
+  replyError(jobId, error) {
+    this.dispatchEvent(new MessageEvent('message', { data: { jobId, error } }));
+  }
 }
 
 function startDecode(pool, decoded = [1, 2, 3]) {
@@ -62,6 +66,37 @@ describe('Pool worker lifecycle', () => {
       await pool.destroy();
     }
     expect(worker.terminations).to.equal(1);
+  });
+
+  it('rejects decoder errors even when the message is empty and keeps the worker usable', async () => {
+    const worker = new TestWorker();
+    const pool = new Pool(1, () => worker);
+    try {
+      const results = Promise.allSettled([startDecode(pool), startDecode(pool), startDecode(pool)]);
+      await Promise.resolve();
+      expect(worker.messages).to.have.length(3);
+      worker.replyError(worker.messages[0].jobId, '');
+      worker.replyError(worker.messages[1].jobId, 'decode failed');
+      worker.reply(worker.messages[2].jobId, new Uint8Array([1, 2, 3]).buffer);
+      const [empty, nonempty, successful] = await results;
+      expect(empty.status).to.equal('rejected');
+      expect(empty.reason).to.be.instanceOf(Error);
+      expect(empty.reason.message).to.equal('');
+      expect(nonempty.status).to.equal('rejected');
+      expect(nonempty.reason).to.be.instanceOf(Error);
+      expect(nonempty.reason.message).to.equal('decode failed');
+      expect(successful.status).to.equal('fulfilled');
+      expect(new Uint8Array(successful.value)).to.eql(new Uint8Array([1, 2, 3]));
+      const [wrapper] = await pool.workerWrappers;
+      expect(wrapper.getJobCount()).to.equal(0);
+      expect(worker.terminations).to.equal(0);
+      const next = startDecode(pool);
+      await Promise.resolve();
+      worker.reply(worker.messages[3].jobId, new Uint8Array([1, 2, 3]).buffer);
+      expect(new Uint8Array(await next)).to.eql(new Uint8Array([1, 2, 3]));
+    } finally {
+      await pool.destroy();
+    }
   });
 
   it('uses another healthy worker after a failure', async () => {
