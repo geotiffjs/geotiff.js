@@ -4,6 +4,31 @@ import { fromArrayBuffer, GeoTIFFImage, writeArrayBuffer } from '../dist-module/
 import { ImageFileDirectory } from '../dist-module/imagefiledirectory.js';
 
 describe('GeoTIFFImage georeferencing', () => {
+  it('should default to PixelIsArea only when the raster type key is omitted', async () => {
+    const pixelIsArea = async (geoKeys) => {
+      const buffer = await writeArrayBuffer(new Uint8Array([1]), {
+        width: 1,
+        height: 1,
+        GTModelTypeGeoKey: 2,
+        GeographicTypeGeoKey: 4326,
+        ...geoKeys,
+      });
+      const tiff = await fromArrayBuffer(buffer);
+      return (await tiff.getImage()).pixelIsArea();
+    };
+
+    expect(await pixelIsArea({})).to.equal(true);
+    expect(await pixelIsArea({ GTRasterTypeGeoKey: 1 })).to.equal(true);
+    expect(await pixelIsArea({ GTRasterTypeGeoKey: 2 })).to.equal(false);
+    expect(await pixelIsArea({ GTRasterTypeGeoKey: 0 })).to.equal(false);
+  });
+
+  it('should return false for pixelIsArea without a GeoKey directory', () => {
+    const ifd = new ImageFileDirectory(new Map(), new Map(), new Map(), 0);
+    const image = new GeoTIFFImage(ifd, true, false, null);
+    expect(image.pixelIsArea()).to.equal(false);
+  });
+
   it('should compute origin, resolution, and bbox for ModelTiepoint at (0, 0, 0)', async () => {
     const buffer = await writeArrayBuffer(new Uint8Array(16), {
       width: 4,

@@ -1027,11 +1027,17 @@ class GeoTIFFImage {
   }
 
   /**
-   * Returns whether or not the pixels of the image depict an area (or point).
-   * @returns {Boolean} Whether the pixels are a point
+   * Returns whether the pixels of the image represent an area.
+   * @returns {Boolean} Whether the raster type is PixelIsArea
    */
   pixelIsArea() {
-    return this.getGeoKeys()?.GTRasterTypeGeoKey === 1;
+    const geoKeys = this.getGeoKeys();
+    if (!geoKeys) {
+      return false;
+    }
+    // GeoTIFF 1.1 B.2.2 defaults to PixelIsArea when the key is omitted.
+    const { GTRasterTypeGeoKey } = geoKeys;
+    return GTRasterTypeGeoKey === undefined || GTRasterTypeGeoKey === 1;
   }
 
   /**
