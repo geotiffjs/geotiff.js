@@ -10,7 +10,7 @@ import { fileURLToPath } from 'url';
 
 import DataSlice from '../dist-module/dataslice.js';
 import DataView64 from '../dist-module/dataview64.js';
-import { fromArrayBuffer, fromUrls, GeoTIFF, Pool, writeArrayBuffer } from '../dist-module/geotiff.js';
+import { fromArrayBuffer, fromUrls, GeoTIFF, globals, MultiGeoTIFF, Pool, writeArrayBuffer } from '../dist-module/geotiff.js';
 import { BlockedSource } from '../dist-module/source/blockedsource.js';
 import { makeFileSource } from '../dist-module/source/file.js';
 import { makeFetchSource, makeHttpSource } from '../dist-module/source/remote.js';
@@ -216,6 +216,51 @@ describe('GeoTIFF - external overviews', () => {
 describe('GeoTIFF', () => {
   it('geotiff.js module available', () => {
     expect(GeoTIFF).to.be.ok;
+  });
+
+  it('should map a full-resolution window to the overview selected by resolution', async () => {
+    const tiff = await GeoTIFF.fromSource(createSource('overviews.tiff'));
+    const image = await tiff.getImage();
+    const [dx, dy] = image.getResolution();
+    const overview = await tiff.getImage(1);
+    const scaled = await tiff.getImage(3);
+    // The 68-column overview can declare a scale of 8 instead of 539 / 68.
+    scaled.fileDirectory.actualizedFields.set(globals.tags.ModelPixelScale, [8 * dx, -8 * dy, 0]);
+    const cases = [
+      // At half height the rows 103 and 115 round to 52 and 58.
+      { window: Buffer.from([200, 103, 216, 115]), resX: 3 * dx, level: overview, expectedWindow: [100, 52, 108, 58] },
+      // A one-pixel window should still return a sample.
+      { window: [201, 101, 202, 102], resY: -3 * dy, level: overview, expectedWindow: [100, 50, 101, 51] },
+      { window: [507, 120, 531, 136], resX: 10 * dx, level: scaled, expectedWindow: [63, 15, 66, 17] },
+      // The final pixel covers only three source columns (536..538).
+      { window: [0, 0, 539, 448], resX: 10 * dx, level: scaled, expectedWindow: [0, 0, 68, 56] },
+    ];
+
+    for (const { level, expectedWindow, ...options } of cases) {
+      const originalWindow = Array.from(options.window);
+      const actual = await tiff.readRasters({ ...options, samples: [0] });
+      const expected = await level.readRasters({ window: expectedWindow, samples: [0] });
+      expect(actual.width).to.equal(expected.width);
+      expect(actual.height).to.equal(expected.height);
+      expect(actual[0]).to.deep.equal(expected[0]);
+      expect(Array.from(options.window)).to.deep.equal(originalWindow);
+    }
+    await tiff.close();
+  });
+
+  it('should keep the center of a narrow window on an exact decimal scale boundary', async () => {
+    const makeImage = async (size, step) => fromArrayBuffer(await writeArrayBuffer(
+      Uint8Array.from({ length: size * size }, (_, i) => i),
+      { width: size, height: size, ModelTiepoint: [0, 0, 0, 0, 0.03, 0], ModelPixelScale: [step, step, 0] },
+    ));
+    const full = await makeImage(100, 0.0003);
+    const reduced = await makeImage(10, 0.003);
+    const overview = await reduced.getImage();
+    overview.fileDirectory.actualizedFields.set(globals.tags.NewSubfileType, 1);
+    const tiff = new MultiGeoTIFF(full, [reduced]);
+
+    const actual = await tiff.readRasters({ window: [9, 0, 11, 10], resX: 0.00375 });
+    expect(Array.from(actual[0])).to.deep.equal([1]);
   });
 
   it('should work on stripped tiffs', async () => {

@@ -256,6 +256,54 @@ class GeoTIFFImageIndexError extends Error {
   }
 }
 
+/**
+ * Map full-resolution pixel edges to the same area of a reduced image.
+ * @param {number[]} window
+ * @param {GeoTIFFImage} image
+ * @param {GeoTIFFImage} overview
+ */
+function getOverviewWindow(window, image, overview) {
+  const fullSize = [image.getWidth(), image.getHeight()];
+  const size = [overview.getWidth(), overview.getHeight()];
+  const { fileDirectory } = overview;
+  const hasScale = fileDirectory.hasTag('ModelPixelScale') || fileDirectory.hasTag('ModelTransformation');
+  const fullRes = image.getResolution();
+  const res = overview.getResolution(image);
+  const result = Array.from(window);
+
+  for (let axis = 0; axis < 2; ++axis) {
+    if (window[axis] >= window[axis + 2]) {
+      continue; // Leave empty and reversed intervals to GeoTIFFImage.readRasters.
+    }
+    // A decimal scale ratio can put exact pixel boundaries just below a tie.
+    let factor = res[axis] / fullRes[axis];
+    const nearest = Math.round(factor);
+    if (Math.abs(factor - nearest) <= 4 * Number.EPSILON * Math.abs(factor)) {
+      factor = nearest;
+    }
+    const edges = [window[axis], window[axis + 2]].map((edge) => {
+      if (!hasScale) {
+        // Use the dimensions directly to preserve half-pixel ties.
+        return edge * size[axis] / fullSize[axis];
+      }
+      if (edge >= fullSize[axis]) {
+        // The last overview pixel can cover only part of a full block.
+        return size[axis] + ((edge - fullSize[axis]) / Math.abs(factor));
+      }
+      return edge / Math.abs(factor);
+    });
+    let [first, last] = edges.map(Math.round);
+    if (first === last) {
+      // A subpixel interval still covers the pixel containing its center.
+      first = Math.floor((edges[0] + edges[1]) / 2);
+      last = first + 1;
+    }
+    result[axis] = factor < 0 ? size[axis] - last : first;
+    result[axis + 2] = factor < 0 ? size[axis] - first : last;
+  }
+  return result;
+}
+
 class GeoTIFFBase {
   /**
    * @param {number} [_index=0] the index of the image to return.
@@ -284,6 +332,7 @@ class GeoTIFFBase {
    * (experimental) Reads raster data from the best fitting image. This function uses
    * the image with the lowest resolution that is still a higher resolution than the
    * requested resolution.
+   * A `window` is expressed in full-resolution pixels, even if a reduced image is selected.
    * When specified, the `bbox` option is translated to the `window` option and the
    * `resX` and `resY` to `width` and `height` respectively.
    * Then, the [readRasters]{@link GeoTIFFImage#readRasters} method of the selected
@@ -381,6 +430,8 @@ class GeoTIFFBase {
         Math.max(wnd[0], wnd[2]),
         Math.max(wnd[1], wnd[3]),
       ];
+    } else if (imageWindow && usedImage.fileDirectory !== firstImage.fileDirectory) {
+      wnd = getOverviewWindow(imageWindow, firstImage, usedImage);
     }
 
     return usedImage.readRasters({ ...options, window: wnd });
