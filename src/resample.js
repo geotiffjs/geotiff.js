@@ -50,19 +50,60 @@ function lerp(v0, v1, t) {
 }
 
 /**
+ * @param {number} ll
+ * @param {number} hl
+ * @param {number} lh
+ * @param {number} hh
+ * @param {number} tx
+ * @param {number} ty
+ * @param {number|null} noData
+ */
+function bilinear(ll, hl, lh, hh, tx, ty, noData) {
+  if (noData === null) {
+    return lerp(lerp(ll, hl, tx), lerp(lh, hh, tx), ty);
+  }
+
+  const maskNaN = Number.isNaN(noData);
+  const samples = [ll, hl, lh, hh];
+  const weights = [(1 - tx) * (1 - ty), tx * (1 - ty), (1 - tx) * ty, tx * ty];
+  let sum = 0;
+  let weight = 0;
+  let min = Infinity;
+  let max = -Infinity;
+  for (let i = 0; i < 4; ++i) {
+    const sample = samples[i];
+    const missing = maskNaN ? Number.isNaN(sample) : sample === noData;
+    if (!missing && weights[i] > 0) {
+      sum += weights[i] * sample;
+      weight += weights[i];
+      min = Math.min(min, sample);
+      max = Math.max(max, sample);
+    }
+  }
+  if (weight === 0) {
+    return noData;
+  }
+  // Rounding can move the average just outside the range of its samples. An integer
+  // array truncates 2.9999999999999996 to 2, which may even be the no-data value.
+  return Math.min(Math.max(sum / weight, min), max);
+}
+
+/**
  * Resample the input arrays using bilinear interpolation.
  * @param {import("./geotiff.js").TypedArray[]} valueArrays The input arrays to resample
  * @param {number} inWidth The width of the input rasters
  * @param {number} inHeight The height of the input rasters
  * @param {number} outWidth The desired width of the output rasters
  * @param {number} outHeight The desired height of the output rasters
+ * @param {number|null} [noData=null] The sample value to exclude from bilinear interpolation
  * @returns {import("./geotiff.js").TypedArray[]} The resampled rasters
  */
-export function resampleBilinear(valueArrays, inWidth, inHeight, outWidth, outHeight) {
+export function resampleBilinear(valueArrays, inWidth, inHeight, outWidth, outHeight, noData = null) {
   const relX = inWidth / outWidth;
   const relY = inHeight / outHeight;
 
   return valueArrays.map((array) => {
+    const missing = noData !== null && array instanceof Float32Array ? Math.fround(noData) : noData;
     const newArray = copyNewSize(array, outWidth, outHeight);
     for (let y = 0; y < outHeight; ++y) {
       const rawY = relY * y;
@@ -82,11 +123,7 @@ export function resampleBilinear(valueArrays, inWidth, inHeight, outWidth, outHe
         const lh = array[(yh * inWidth) + xl];
         const hh = array[(yh * inWidth) + xh];
 
-        const value = lerp(
-          lerp(ll, hl, tx),
-          lerp(lh, hh, tx),
-          rawY % 1,
-        );
+        const value = bilinear(ll, hl, lh, hh, tx, rawY % 1, missing);
         newArray[(y * outWidth) + x] = value;
       }
     }
@@ -102,15 +139,16 @@ export function resampleBilinear(valueArrays, inWidth, inHeight, outWidth, outHe
  * @param {number} outWidth The desired width of the output rasters
  * @param {number} outHeight The desired height of the output rasters
  * @param {string} [method = 'nearest'] The desired resampling method
+ * @param {number|null} [noData=null] The sample value to exclude from bilinear interpolation
  * @returns {import("./geotiff.js").TypedArray[]} The resampled rasters
  */
-export function resample(valueArrays, inWidth, inHeight, outWidth, outHeight, method = 'nearest') {
+export function resample(valueArrays, inWidth, inHeight, outWidth, outHeight, method = 'nearest', noData = null) {
   switch (method.toLowerCase()) {
     case 'nearest':
       return resampleNearest(valueArrays, inWidth, inHeight, outWidth, outHeight);
     case 'bilinear':
     case 'linear':
-      return resampleBilinear(valueArrays, inWidth, inHeight, outWidth, outHeight);
+      return resampleBilinear(valueArrays, inWidth, inHeight, outWidth, outHeight, noData);
     default:
       throw new Error(`Unsupported resampling method: '${method}'`);
   }
@@ -155,12 +193,14 @@ export function resampleNearestInterleaved(
  * @param {number} outHeight The desired height of the output rasters
  * @param {number} samples The number of samples per pixel for pixel
  *                         interleaved data
+ * @param {number|null} [noData=null] The sample value to exclude from bilinear interpolation
  * @returns {import("./geotiff.js").TypedArray} The resampled raster
  */
 export function resampleBilinearInterleaved(
-  valueArray, inWidth, inHeight, outWidth, outHeight, samples) {
+  valueArray, inWidth, inHeight, outWidth, outHeight, samples, noData = null) {
   const relX = inWidth / outWidth;
   const relY = inHeight / outHeight;
+  const missing = noData !== null && valueArray instanceof Float32Array ? Math.fround(noData) : noData;
   const newArray = copyNewSize(valueArray, outWidth, outHeight, samples);
   for (let y = 0; y < outHeight; ++y) {
     const rawY = relY * y;
@@ -181,11 +221,7 @@ export function resampleBilinearInterleaved(
         const lh = valueArray[(yh * inWidth * samples) + (xl * samples) + i];
         const hh = valueArray[(yh * inWidth * samples) + (xh * samples) + i];
 
-        const value = lerp(
-          lerp(ll, hl, tx),
-          lerp(lh, hh, tx),
-          rawY % 1,
-        );
+        const value = bilinear(ll, hl, lh, hh, tx, rawY % 1, missing);
         newArray[(y * outWidth * samples) + (x * samples) + i] = value;
       }
     }
@@ -203,9 +239,11 @@ export function resampleBilinearInterleaved(
  * @param {number} samples The number of samples per pixel for pixel
  *                                 interleaved data
  * @param {string} [method = 'nearest'] The desired resampling method
+ * @param {number|null} [noData=null] The sample value to exclude from bilinear interpolation
  * @returns {import("./geotiff.js").TypedArray} The resampled rasters
  */
-export function resampleInterleaved(valueArray, inWidth, inHeight, outWidth, outHeight, samples, method = 'nearest') {
+export function resampleInterleaved(
+  valueArray, inWidth, inHeight, outWidth, outHeight, samples, method = 'nearest', noData = null) {
   switch (method.toLowerCase()) {
     case 'nearest':
       return resampleNearestInterleaved(
@@ -214,7 +252,7 @@ export function resampleInterleaved(valueArray, inWidth, inHeight, outWidth, out
     case 'bilinear':
     case 'linear':
       return resampleBilinearInterleaved(
-        valueArray, inWidth, inHeight, outWidth, outHeight, samples,
+        valueArray, inWidth, inHeight, outWidth, outHeight, samples, noData,
       );
     default:
       throw new Error(`Unsupported resampling method: '${method}'`);

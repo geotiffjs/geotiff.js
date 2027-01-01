@@ -3,6 +3,72 @@ import { expect } from 'chai';
 import { fromArrayBuffer, GeoTIFFImage, writeArrayBuffer } from '../dist-module/geotiff.js';
 import { ImageFileDirectory } from '../dist-module/imagefiledirectory.js';
 
+describe('GeoTIFFImage bilinear resampling', () => {
+  it('should exclude declared no-data samples and renormalize the remaining weights', async () => {
+    const values = new Uint8Array([0, 10, 20, 30]);
+    const options = { width: 4, height: 4, resampleMethod: 'bilinear' };
+    const buffer = await writeArrayBuffer(values, { width: 2, height: 2, GDAL_NODATA: '0' });
+    const tiff = await fromArrayBuffer(buffer);
+    const [raster] = await tiff.readRasters(options);
+
+    expect(raster[0]).to.equal(0);
+    expect(raster[1]).to.equal(10);
+    expect(raster[5]).to.equal(20);
+
+    const untagged = await fromArrayBuffer(await writeArrayBuffer(values, { width: 2, height: 2 }));
+    const [unmasked] = await untagged.readRasters(options);
+    expect(unmasked[5]).to.equal(15);
+  });
+
+  it('should handle NaN independently for each interleaved sample', async () => {
+    const values = new Float32Array([NaN, 0, NaN, 10, 20, 20, 30, 30]);
+    const buffer = await writeArrayBuffer(values, {
+      width: 2, height: 2, SamplesPerPixel: 2, GDAL_NODATA: 'nan',
+    });
+    const tiff = await fromArrayBuffer(buffer);
+    const raster = await tiff.readRasters({
+      width: 4, height: 4, interleave: true, resampleMethod: 'linear',
+    });
+
+    expect(Number.isNaN(raster[2])).to.equal(true);
+    expect(raster[10]).to.equal(25);
+    expect(raster[11]).to.equal(15);
+  });
+
+  it('should match a decimal no-data tag at the precision of Float32 samples', async () => {
+    const values = new Float32Array([-999.9, 10, 20, 30]);
+    const buffer = await writeArrayBuffer(values, { width: 2, height: 2, GDAL_NODATA: '-999.9' });
+    const tiff = await fromArrayBuffer(buffer);
+    const [raster] = await tiff.readRasters({ width: 4, height: 4, resampleMethod: 'bilinear' });
+    expect(raster[0]).to.equal(values[0]);
+    expect(raster[5]).to.equal(20);
+  });
+
+  it('should not round integer samples to a neighbouring value', async () => {
+    const read = async (values, noData, size, interleave) => {
+      const buffer = await writeArrayBuffer(new Uint8Array(values), { width: 2, height: 2, GDAL_NODATA: noData });
+      const tiff = await fromArrayBuffer(buffer);
+      const result = await tiff.readRasters({ width: size, height: size, resampleMethod: 'bilinear', interleave });
+      return interleave ? result : result[0];
+    };
+
+    for (const interleave of [false, true]) {
+      // one contributing sample
+      expect((await read([3, 2, 2, 2], '2', 3, interleave))[1]).to.equal(3);
+      expect((await read([255, 0, 0, 0], '0', 5, interleave))[2]).to.equal(255);
+      for (let size = 3; size <= 12; ++size) {
+        // equal samples next to a missing one, which only remains where no other sample contributes
+        const expected = Array.from({ length: size * size }, (_, i) => (
+          2 * (i % size) >= size && 2 * Math.floor(i / size) >= size ? 2 : 3
+        ));
+        expect(Array.from(await read([3, 3, 3, 2], '2', size, interleave))).to.deep.equal(expected);
+        // a neighbour without any weight
+        expect((await read([3, 1, 2, 2], '2', size, interleave))[size]).to.equal(3);
+      }
+    }
+  });
+});
+
 describe('GeoTIFFImage georeferencing', () => {
   it('should compute origin, resolution, and bbox for ModelTiepoint at (0, 0, 0)', async () => {
     const buffer = await writeArrayBuffer(new Uint8Array(16), {

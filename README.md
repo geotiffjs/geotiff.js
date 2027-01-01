@@ -593,6 +593,11 @@ the nearest neighbour method, but also the `'bilinear'` method is supported:
 const data = await image.readRasters({ width: 40, height: 40, resampleMethod: 'bilinear' });
 ```
 
+Bilinear interpolation (also available as `'linear'`) ignores samples matching the
+image's `GDAL_NODATA` value, including `NaN`. The remaining weights are normalized
+per band. If no valid sample contributes, the result is the no-data value.
+Nearest neighbour resampling and images without a no-data tag are unchanged.
+
 ### Using decoder pools to improve parsing performance
 
 Decoding compressed images can be a time consuming process. To minimize this
