@@ -63,17 +63,29 @@ function bilinear(ll, hl, lh, hh, tx, ty, noData) {
     return lerp(lerp(ll, hl, tx), lerp(lh, hh, tx), ty);
   }
 
-  // Mask each sample before multiplying so that NaN cannot propagate through a zero weight.
   const maskNaN = Number.isNaN(noData);
-  const a = maskNaN ? Number.isNaN(ll) : ll === noData;
-  const b = maskNaN ? Number.isNaN(hl) : hl === noData;
-  const c = maskNaN ? Number.isNaN(lh) : lh === noData;
-  const d = maskNaN ? Number.isNaN(hh) : hh === noData;
-  const weight = lerp(lerp(a ? 0 : 1, b ? 0 : 1, tx), lerp(c ? 0 : 1, d ? 0 : 1, tx), ty);
+  const samples = [ll, hl, lh, hh];
+  const weights = [(1 - tx) * (1 - ty), tx * (1 - ty), (1 - tx) * ty, tx * ty];
+  let sum = 0;
+  let weight = 0;
+  let min = Infinity;
+  let max = -Infinity;
+  for (let i = 0; i < 4; ++i) {
+    const sample = samples[i];
+    const missing = maskNaN ? Number.isNaN(sample) : sample === noData;
+    if (!missing && weights[i] > 0) {
+      sum += weights[i] * sample;
+      weight += weights[i];
+      min = Math.min(min, sample);
+      max = Math.max(max, sample);
+    }
+  }
   if (weight === 0) {
     return noData;
   }
-  return lerp(lerp(a ? 0 : ll, b ? 0 : hl, tx), lerp(c ? 0 : lh, d ? 0 : hh, tx), ty) / weight;
+  // Rounding can move the average just outside the range of its samples. An integer
+  // array truncates 2.9999999999999996 to 2, which may even be the no-data value.
+  return Math.min(Math.max(sum / weight, min), max);
 }
 
 /**

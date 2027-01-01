@@ -43,6 +43,30 @@ describe('GeoTIFFImage bilinear resampling', () => {
     expect(raster[0]).to.equal(values[0]);
     expect(raster[5]).to.equal(20);
   });
+
+  it('should not round integer samples to a neighbouring value', async () => {
+    const read = async (values, noData, size, interleave) => {
+      const buffer = await writeArrayBuffer(new Uint8Array(values), { width: 2, height: 2, GDAL_NODATA: noData });
+      const tiff = await fromArrayBuffer(buffer);
+      const result = await tiff.readRasters({ width: size, height: size, resampleMethod: 'bilinear', interleave });
+      return interleave ? result : result[0];
+    };
+
+    for (const interleave of [false, true]) {
+      // one contributing sample
+      expect((await read([3, 2, 2, 2], '2', 3, interleave))[1]).to.equal(3);
+      expect((await read([255, 0, 0, 0], '0', 5, interleave))[2]).to.equal(255);
+      for (let size = 3; size <= 12; ++size) {
+        // equal samples next to a missing one, which only remains where no other sample contributes
+        const expected = Array.from({ length: size * size }, (_, i) => (
+          2 * (i % size) >= size && 2 * Math.floor(i / size) >= size ? 2 : 3
+        ));
+        expect(Array.from(await read([3, 3, 3, 2], '2', size, interleave))).to.deep.equal(expected);
+        // a neighbour without any weight
+        expect((await read([3, 1, 2, 2], '2', size, interleave))[size]).to.equal(3);
+      }
+    }
+  });
 });
 
 describe('GeoTIFFImage georeferencing', () => {
